@@ -4216,27 +4216,39 @@ Hub.CoinFarm.GetBagCount = function()
 end
 
 Hub.CoinFarm.SyncTotalCollected = function()
-	if not Hub.CoinFarm.enabled then
-		return
-	end
-	local v8 = Hub.CoinFarm.GetBagCount()
-	if type(v8) ~= "number" then
-		return
-	end
-	local lastBagCount = math.max(0, math.floor(v8))
-	local lastBagCount2 = Hub.CoinFarm.lastBagCount
-	if lastBagCount2 == nil then
-		Hub.CoinFarm.lastBagCount = lastBagCount
+	local farm = Hub.CoinFarm
+	if not farm.enabled then
 		return
 	end
 
-	if lastBagCount >= lastBagCount2 and lastBagCount > lastBagCount2 then
-		local coinFarm = Hub.CoinFarm
-		coinFarm.totalCollected = coinFarm.totalCollected + lastBagCount - lastBagCount2
-		Hub.CoinFarm.RefreshStats()
+	-- The event cache can stay at zero even while the visible bag fills.
+	local current = tonumber(farm.bagCurrentValue)
+	local bag = findActiveBagGui()
+	if bag and bag.Visible then
+		local label = bag:FindFirstChild("Coins", true)
+		if label and label:IsA("TextLabel") and label.Visible then
+			local text = label.Text:gsub("<[^>]*>", "")
+			local digits = text:match("%d[%d,]*")
+			local displayed = digits and tonumber((digits:gsub(",", "")))
+			if displayed then
+				current = math.max(current or 0, displayed)
+			end
+		end
+	end
+	if not current then
+		return
 	end
 
-	Hub.CoinFarm.lastBagCount = lastBagCount
+	-- Round initialization resets lastBagCount. Ignore duplicate and late samples.
+	current = math.max(0, math.floor(current))
+	local previous = farm.lastBagCount
+	if previous == nil then
+		farm.lastBagCount = current
+	elseif current > previous then
+		farm.lastBagCount = current
+		farm.totalCollected = farm.totalCollected + (current - previous)
+		farm.RefreshStats()
+	end
 end
 
 Hub.CoinFarm.ResetAfterBagFull = function()
