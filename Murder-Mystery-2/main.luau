@@ -4226,6 +4226,9 @@ Hub.CoinFarm.ReadBagStat = function()
 		return nil, "no HUD"
 	end
 	local best, rank, ambiguous = nil, 0, false
+	local camera = workspace.CurrentCamera
+	local screen = camera and camera.ViewportSize
+	local other
 	for _, item in ipairs(root:GetDescendants()) do
 		if item:IsA("TextLabel") or item:IsA("TextButton") then
 			local node = item
@@ -4235,16 +4238,26 @@ Hub.CoinFarm.ReadBagStat = function()
 				end
 				node = node.Parent
 			end
-			if node == gui then
+			local pos, size = item.AbsolutePosition, item.AbsoluteSize
+			local visible = size.X > 0 and size.Y > 0 and item.TextTransparency < 1
+			if screen and (pos.X >= screen.X or pos.Y >= screen.Y or pos.X + size.X <= 0 or pos.Y + size.Y <= 0) then
+				visible = false
+			end
+			if node == gui and visible then
 				local text = item.Text:gsub("<[^>]*>", ""):gsub(",", "")
 				local digits = text:match("^%s*(%d+)%s*/%s*%d+%s*$") or text:match("^%s*(%d+)%s*$")
 				local name = item.Name:lower()
 				if digits and not name:find("max") and not name:find("capacity") then
 					local score = (name == "coins" and 3) or (text:find("/") and 2) or 1
+					-- Prefer the lower-left badge over duplicate labels elsewhere.
+					if screen and pos.X + size.X / 2 < screen.X * 0.3 and pos.Y + size.Y / 2 > screen.Y * 0.65 then
+						score = score + 4
+					end
 					local value = tonumber(digits)
 					if score > rank then
 						best, rank, ambiguous = value, score, false
 					elseif score == rank and value ~= best then
+						other = value
 						ambiguous = true
 					end
 				end
@@ -4252,7 +4265,7 @@ Hub.CoinFarm.ReadBagStat = function()
 		end
 	end
 	if ambiguous then
-		return nil, "multiple labels"
+		return nil, "ambiguous " .. tostring(best) .. "/" .. tostring(other)
 	end
 	return best, best and tostring(best) or "no value"
 end
@@ -4352,9 +4365,8 @@ end
 task.spawn(function()
 	while foxnameMM2Runtime.alive and not isTerminated do
 		if Hub.CoinFarm.enabled then
-			if Hub.RoundState.active then
-				Hub.CoinFarm.SyncTotalCollected()
-			end
+			-- The bag may still be visible after the round flag turns off.
+			Hub.CoinFarm.SyncTotalCollected()
 			Hub.CoinFarm.SyncEarnedXP()
 		end
 
@@ -11767,6 +11779,10 @@ do
 	end
 
 	Hub.CoinFarm.StartAntiBotServerHop = function()
+		-- Do not save a resume snapshot or start a hop without the required helper.
+		if type(resolveHttpRequest) ~= "function" then
+			return false
+		end
 		if Hub.CoinFarm.serverHopRunning or not Hub.CoinFarm.enabled or not Hub.CoinFarm.antiBotEnabled or Hub.CoinFarm.CountLikelyBotPlayers() < 4 then
 			return false
 		end
@@ -17238,7 +17254,7 @@ Hub.AutoClaimReward.control = Tabs.Farm:Toggle({
 Tabs.Farm:Section({ Title = "Coin Farm", TextXAlignment = "Center", TextSize = 17, Opened = true })
 
 Hub.CoinFarm.statsControl = Tabs.Farm:Paragraph({
-	Title = "Coin Farm Statistics · v4",
+	Title = "Coin Farm Statistics · v5",
 	Desc = [[Status: Disabled
 Total Collected Coins: 0
 Total Earned XP: 0
