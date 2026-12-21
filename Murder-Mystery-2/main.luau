@@ -2498,8 +2498,6 @@ Hub.CoinFarm.RefreshStats = function()
 		role = "Unknown"
 	end
 
-	local restored = Hub.CoinFarm.restoredXP
-	local xpNote = restored and (" (restored: " .. tostring(restored) .. ")") or ""
 	local hud = tostring(Hub.CoinFarm.bagStatStatus or "waiting")
 	local status = tostring(Hub.CoinFarm.phase)
 	-- Display only: preserve the actual phase and all gameplay flags.
@@ -2507,7 +2505,7 @@ Hub.CoinFarm.RefreshStats = function()
 		status = "Рюкзак заполнен"
 		hud = hud:gsub(" Full!", "")
 	end
-	local lastStatsText = "Status: " .. status .. " | HUD: " .. hud .. "\nTotal Collected Coins: " .. tostring(Hub.CoinFarm.totalCollected) .. "\nAvg Coins / Hour: " .. tostring(average) .. "\nTotal Earned XP: " .. tostring(Hub.CoinFarm.totalEarnedXP) .. xpNote .. "\nRole: " .. role
+	local lastStatsText = "Status: " .. status .. " | HUD: " .. hud .. "\nTotal Collected Coins: " .. tostring(Hub.CoinFarm.totalCollected) .. "\nAvg Coins / Hour: " .. tostring(average) .. "\nTotal Earned XP: " .. tostring(Hub.CoinFarm.totalEarnedXP) .. "\nRole: " .. role
 
 	if Hub.CoinFarm.lastStatsText ~= lastStatsText then
 		if statsControl and type(statsControl.SetDesc) == "function" then
@@ -7779,6 +7777,20 @@ Hub.CoinFarm.Set3DRenderingDisabled = function(arg, arg2)
 	return true
 end
 
+-- Statistics belong to one continuous enabled interval, including a direct transfer.
+Hub.CoinFarm.BeginSessionStats = function()
+	local farm = Hub.CoinFarm
+	local snapshot = farm.pendingSessionStats or {}
+	farm.pendingSessionStats = nil
+	farm.totalCollected = math.max(0, math.floor(tonumber(snapshot.total) or 0))
+	farm.totalEarnedXP = math.max(0, math.floor(tonumber(snapshot.totalXP) or 0))
+	farm.serverHopCount = math.max(0, math.floor(tonumber(snapshot.serverHopCount) or 0))
+	farm.resumedSessionElapsed = math.max(0, tonumber(snapshot.sessionElapsed) or 0)
+	farm.sessionStartedAt = os.clock()
+	farm.bagStatStatus = nil
+	farm.lastStatsText = nil
+end
+
 Hub.CoinFarm.SetEnabled = function(arg)
 	local enabled = Hub.CoinFarm.enabled
 	local indexedMap = Hub.CoinFarm.indexedMap or Hub.RoundState.currentMapInstance
@@ -7790,13 +7802,13 @@ Hub.CoinFarm.SetEnabled = function(arg)
 	Hub.CoinFarm.enabled = arg and true or false
 
 	if Hub.CoinFarm.enabled and not enabled then
-		Hub.CoinFarm.sessionStartedAt = os.clock()
+		Hub.CoinFarm.BeginSessionStats()
 		Hub.CoinFarm.serverHopTimerStartedAt = Hub.CoinFarm.serverHopTimerEnabled and os.clock() or 0
 		Hub.CoinFarm.resetRequestedForBag = false
 		Hub.CoinFarm.bagCurrentValue = nil
 		Hub.CoinFarm.lastBagCount = nil
 		Hub.CoinFarm.lastObservedXP = Hub.CoinFarm.GetCurrentXP()
-		local v8 = Hub.CoinFarm.GetBagCount()
+		local v8 = Hub.CoinFarm.ReadBagStat() or Hub.CoinFarm.GetBagCount()
 
 		if type(v8) == "number" then
 			Hub.CoinFarm.lastBagCount = math.max(0, math.floor(v8))
@@ -7837,7 +7849,7 @@ Hub.CoinFarm.SetEnabled = function(arg)
 		Hub.CoinFarm.lastObservedXP = nil
 	end
 
-	Hub.CoinFarm.RefreshBlackScreen()
+	Hub.CoinFarm.RefreshStats()
 
 	if Hub.SetCoinFarmAutoGunTouch then
 		Hub.SetCoinFarmAutoGunTouch(Hub.CoinFarm.enabled)
@@ -8005,17 +8017,16 @@ Hub.CoinFarm.ApplyResume = function()
 		return false
 	end
 	Hub.CoinFarm.resumedFromServerHop = true
-	Hub.CoinFarm.totalCollected = math.max(0, math.floor(tonumber(v8.total) or 0))
-	local farm = Hub.CoinFarm
+	-- A saved settings file can outlive a session. Only accept a live transfer.
 	local timestamp = tonumber(v8.savedAt)
 	local age = timestamp and (os.time() - timestamp)
-	if age and age >= 0 and age <= 1800 then
-		local restored = math.max(0, math.floor(tonumber(v8.totalXP) or 0))
-		farm.restoredXP = restored
-		farm.totalEarnedXP = farm.totalEarnedXP + restored
+	if v8 == foxnameCoinFarmResume and v8.enabled == true and age and age >= 0 and age <= 1800
+		and v8.statsOwner == tostring(localPlayer.UserId) then
+		Hub.CoinFarm.pendingSessionStats = v8
+		if Hub.CoinFarm.enabled then
+			Hub.CoinFarm.BeginSessionStats()
+		end
 	end
-	Hub.CoinFarm.resumedSessionElapsed = math.max(0, tonumber(v8.sessionElapsed) or 0)
-	Hub.CoinFarm.serverHopCount = math.max(0, math.floor(tonumber(v8.serverHopCount) or 0))
 	Hub.CoinFarm.mode = v8.mode == "Tween" and "Tween" or ((v8.mode == "Lobby" or v8.lobbyFarm == true) and "Lobby" or "CFrame")
 	Hub.CoinFarm.position = v8.position == "Under" and "Under" or "Normal"
 	if type(v8.movementMode) == "string" then
@@ -8122,6 +8133,7 @@ Hub.CoinFarm.ApplyResume = function()
 		Hub.CoinFarm.SetEnabled(true)
 	end
 
+	Hub.CoinFarm.pendingSessionStats = nil
 	if type(isfile) == "function" and type(delfile) == "function" then
 		local ok, result = pcall(isfile, "Foxname_MM2/coin_farm_resume.json")
 
@@ -11514,6 +11526,7 @@ do
 			savedAt = os.time(),
 			enabled = Hub.CoinFarm.enabled == true,
 			total = math.max(0, math.floor(tonumber(Hub.CoinFarm.totalCollected) or 0)),
+			statsOwner = tostring(localPlayer.UserId),
 			totalXP = math.max(0, math.floor(tonumber(Hub.CoinFarm.totalEarnedXP) or 0)),
 			sessionElapsed = flag7,
 			serverHopCount = math.max(0, math.floor(tonumber(Hub.CoinFarm.serverHopCount) or 0)),
@@ -17351,7 +17364,7 @@ Hub.AutoClaimReward.control = Tabs.Farm:Toggle({
 Tabs.Farm:Section({ Title = "Coin Farm", TextXAlignment = "Center", TextSize = 17, Opened = true })
 
 Hub.CoinFarm.statsControl = Tabs.Farm:Paragraph({
-	Title = "Coin Farm Statistics · v7",
+	Title = "Coin Farm Statistics · v8",
 	Desc = [[Status: Disabled
 Total Collected Coins: 0
 Avg Coins / Hour: 0
