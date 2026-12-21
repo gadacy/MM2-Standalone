@@ -2243,7 +2243,8 @@ Hub.AutoPrestige.Check = function()
 	local lastKnownPrestige = tonumber(localPlayer:GetAttribute("Prestige")) or (v8 and tonumber(v8.Prestige)) or 0
 	local n3 = nil
 	if v8 and v9 and type(v9.GetLevel) == "function" then
-		n3 = tonumber(v9.GetLevel(tonumber(v8.NewXP) or 0))
+		local level = v9.GetLevel(tonumber(v8.NewXP) or 0)
+		n3 = tonumber(level)
 	end
 	n3 = n3 or tonumber(localPlayer:GetAttribute("Level")) or 1
 	local num = tonumber(Hub.AutoPrestige.lastKnownPrestige)
@@ -2481,7 +2482,9 @@ Hub.CoinFarm.RefreshStats = function()
 		role = "Unknown"
 	end
 
-	local lastStatsText = "Status: " .. tostring(Hub.CoinFarm.phase) .. " | HUD: " .. tostring(Hub.CoinFarm.bagStatStatus or "waiting") .. "\nTotal Collected Coins: " .. tostring(Hub.CoinFarm.totalCollected) .. "\nTotal Earned XP: " .. tostring(Hub.CoinFarm.totalEarnedXP) .. "\nRole: " .. role
+	local restored = Hub.CoinFarm.restoredXP
+	local xpNote = restored and (" (restored: " .. tostring(restored) .. ")") or ""
+	local lastStatsText = "Status: " .. tostring(Hub.CoinFarm.phase) .. " | HUD: " .. tostring(Hub.CoinFarm.bagStatStatus or "waiting") .. "\nTotal Collected Coins: " .. tostring(Hub.CoinFarm.totalCollected) .. "\nTotal Earned XP: " .. tostring(Hub.CoinFarm.totalEarnedXP) .. xpNote .. "\nRole: " .. role
 
 	if Hub.CoinFarm.lastStatsText ~= lastStatsText then
 		if statsControl and type(statsControl.SetDesc) == "function" then
@@ -7958,7 +7961,14 @@ Hub.CoinFarm.ApplyResume = function()
 	end
 	Hub.CoinFarm.resumedFromServerHop = true
 	Hub.CoinFarm.totalCollected = math.max(0, math.floor(tonumber(v8.total) or 0))
-	Hub.CoinFarm.totalEarnedXP = math.max(0, math.floor(tonumber(v8.totalXP) or 0))
+	local farm = Hub.CoinFarm
+	local timestamp = tonumber(v8.savedAt)
+	local age = timestamp and (os.time() - timestamp)
+	if age and age >= 0 and age <= 1800 then
+		local restored = math.max(0, math.floor(tonumber(v8.totalXP) or 0))
+		farm.restoredXP = restored
+		farm.totalEarnedXP = farm.totalEarnedXP + restored
+	end
 	Hub.CoinFarm.resumedSessionElapsed = math.max(0, tonumber(v8.sessionElapsed) or 0)
 	Hub.CoinFarm.serverHopCount = math.max(0, math.floor(tonumber(v8.serverHopCount) or 0))
 	Hub.CoinFarm.mode = v8.mode == "Tween" and "Tween" or ((v8.mode == "Lobby" or v8.lobbyFarm == true) and "Lobby" or "CFrame")
@@ -17228,7 +17238,7 @@ Hub.AutoClaimReward.control = Tabs.Farm:Toggle({
 Tabs.Farm:Section({ Title = "Coin Farm", TextXAlignment = "Center", TextSize = 17, Opened = true })
 
 Hub.CoinFarm.statsControl = Tabs.Farm:Paragraph({
-	Title = "Coin Farm Statistics · v3",
+	Title = "Coin Farm Statistics · v4",
 	Desc = [[Status: Disabled
 Total Collected Coins: 0
 Total Earned XP: 0
