@@ -2481,15 +2481,14 @@ Hub.CoinFarm.RefreshStats = function()
 		role = "Unknown"
 	end
 
-	local lastStatsText = "Status: " .. tostring(Hub.CoinFarm.phase) .. "\nTotal Collected Coins: " .. tostring(Hub.CoinFarm.totalCollected) .. "\nTotal Earned XP: " .. tostring(Hub.CoinFarm.totalEarnedXP) .. "\nRole: " .. role
+	local lastStatsText = "Status: " .. tostring(Hub.CoinFarm.phase) .. " | HUD: " .. tostring(Hub.CoinFarm.bagStatStatus or "waiting") .. "\nTotal Collected Coins: " .. tostring(Hub.CoinFarm.totalCollected) .. "\nTotal Earned XP: " .. tostring(Hub.CoinFarm.totalEarnedXP) .. "\nRole: " .. role
 
 	if Hub.CoinFarm.lastStatsText ~= lastStatsText then
-		Hub.CoinFarm.lastStatsText = lastStatsText
-
 		if statsControl and type(statsControl.SetDesc) == "function" then
-			pcall(function()
+			local updated = pcall(function()
 				statsControl:SetDesc(lastStatsText)
 			end)
+			Hub.CoinFarm.lastStatsText = updated and lastStatsText or nil
 		end
 	end
 
@@ -4215,38 +4214,67 @@ Hub.CoinFarm.GetBagCount = function()
 	return match or nil
 end
 
+-- Read only the bag HUD. Never infer coins from unrelated numbers on the screen.
+Hub.CoinFarm.ReadBagStat = function()
+	local gui = localPlayer:FindFirstChild("PlayerGui")
+	local main = gui and gui:FindFirstChild("MainGUI")
+	local root = main and (main:FindFirstChild("CoinBags", true) or main:FindFirstChild("CoinBag", true))
+	if not root then
+		return nil, "no HUD"
+	end
+	local best, rank, ambiguous = nil, 0, false
+	for _, item in ipairs(root:GetDescendants()) do
+		if item:IsA("TextLabel") or item:IsA("TextButton") then
+			local node = item
+			while node and node ~= gui do
+				if (node:IsA("GuiObject") and not node.Visible) or (node:IsA("ScreenGui") and not node.Enabled) then
+					break
+				end
+				node = node.Parent
+			end
+			if node == gui then
+				local text = item.Text:gsub("<[^>]*>", ""):gsub(",", "")
+				local digits = text:match("^%s*(%d+)%s*/%s*%d+%s*$") or text:match("^%s*(%d+)%s*$")
+				local name = item.Name:lower()
+				if digits and not name:find("max") and not name:find("capacity") then
+					local score = (name == "coins" and 3) or (text:find("/") and 2) or 1
+					local value = tonumber(digits)
+					if score > rank then
+						best, rank, ambiguous = value, score, false
+					elseif score == rank and value ~= best then
+						ambiguous = true
+					end
+				end
+			end
+		end
+	end
+	if ambiguous then
+		return nil, "multiple labels"
+	end
+	return best, best and tostring(best) or "no value"
+end
+
 Hub.CoinFarm.SyncTotalCollected = function()
 	local farm = Hub.CoinFarm
 	if not farm.enabled then
 		return
 	end
-
-	-- The event cache can stay at zero even while the visible bag fills.
-	local current = tonumber(farm.bagCurrentValue)
-	local bag = findActiveBagGui()
-	if bag and bag.Visible then
-		local label = bag:FindFirstChild("Coins", true)
-		if label and label:IsA("TextLabel") and label.Visible then
-			local text = label.Text:gsub("<[^>]*>", "")
-			local digits = text:match("%d[%d,]*")
-			local displayed = digits and tonumber((digits:gsub(",", "")))
-			if displayed then
-				current = math.max(current or 0, displayed)
-			end
+	local shown, status = farm.ReadBagStat()
+	local cached = tonumber(farm.bagCurrentValue)
+	local previous = farm.lastBagCount
+	local changed = status ~= farm.bagStatStatus
+	farm.bagStatStatus = status
+	if shown or cached then
+		local current = math.floor(math.max(shown or 0, cached or 0))
+		if previous == nil then
+			farm.lastBagCount = current
+		elseif current > previous then
+			farm.lastBagCount = current
+			farm.totalCollected = farm.totalCollected + (current - previous)
+			changed = true
 		end
 	end
-	if not current then
-		return
-	end
-
-	-- Round initialization resets lastBagCount. Ignore duplicate and late samples.
-	current = math.max(0, math.floor(current))
-	local previous = farm.lastBagCount
-	if previous == nil then
-		farm.lastBagCount = current
-	elseif current > previous then
-		farm.lastBagCount = current
-		farm.totalCollected = farm.totalCollected + (current - previous)
+	if changed or farm.lastStatsText == nil then
 		farm.RefreshStats()
 	end
 end
@@ -4321,11 +4349,10 @@ end
 task.spawn(function()
 	while foxnameMM2Runtime.alive and not isTerminated do
 		if Hub.CoinFarm.enabled then
-			Hub.CoinFarm.SyncEarnedXP()
-
 			if Hub.RoundState.active then
 				Hub.CoinFarm.SyncTotalCollected()
 			end
+			Hub.CoinFarm.SyncEarnedXP()
 		end
 
 		task.wait(1)
@@ -4346,6 +4373,9 @@ Hub.CoinFarm.CheckBagFullGui = function()
 		or (fullIcon and fullIcon:IsA("GuiObject") and fullIcon.Visible == true)
 	if not isFull then
 		return false
+	end
+	if Hub.RoundState.active then
+		Hub.CoinFarm.SyncTotalCollected()
 	end
 	Hub.CoinFarm.bagFull = true
 	Hub.CoinFarm.ReportBagFull()
@@ -17198,7 +17228,7 @@ Hub.AutoClaimReward.control = Tabs.Farm:Toggle({
 Tabs.Farm:Section({ Title = "Coin Farm", TextXAlignment = "Center", TextSize = 17, Opened = true })
 
 Hub.CoinFarm.statsControl = Tabs.Farm:Paragraph({
-	Title = "Coin Farm Statistics",
+	Title = "Coin Farm Statistics · v3",
 	Desc = [[Status: Disabled
 Total Collected Coins: 0
 Total Earned XP: 0
