@@ -8434,16 +8434,36 @@ do
 		end
 	end
 
+	local function avatarUrl(state, send)
+		if state.avatar or os.clock() < (state.avatarRetry or 0) then return state.avatar end
+		state.avatarRetry = os.clock() + 120
+		local ok, url = pcall(function()
+			local response = send({
+				Method = "GET",
+				Url = "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=" .. tostring(localPlayer.UserId) .. "&size=150x150&format=Png&isCircular=false",
+			})
+			local item = HttpService:JSONDecode(response.Body).data[1]
+			if item.state == "Completed" and item.imageUrl:match("^https://[%w%-]+%.rbxcdn%.com/") then
+				return item.imageUrl
+			end
+		end)
+		if ok then state.avatar = url end
+		return state.avatar
+	end
+
 	local function deliver(state, job)
 		for attempt = 1, 4 do
 			if Hub.CoinFarm.webhookUrl ~= job.url or isTerminated then return end
 			local edit = state.id ~= nil
 			local target = job.base .. (edit and ("/messages/" .. state.id) or "?wait=true")
 			if job.thread then target = target .. (edit and "?" or "&") .. "thread_id=" .. job.thread end
-			local data = {}
-			if not edit or job.force or state.stats ~= job.stats then data.content = job.content end
-			if not edit or state.info ~= job.info then data.embeds = job.embeds end
-			if not next(data) then return end
+			local oldAvatar = state.avatar
+			local avatar = avatarUrl(state, job.request)
+			if edit and not job.force and state.stats == job.stats and state.info == job.info and oldAvatar == avatar then return end
+			if avatar then job.embeds[1].thumbnail = { url = avatar } end
+			local data = { embeds = job.embeds }
+			-- Clear the old plain-text report on the first edit.
+			if edit and not state.stats then data.content = "" end
 			local ok, response = pcall(job.request, {
 				Url = target, Method = edit and "PATCH" or "POST",
 				Headers = { ["Content-Type"] = "application/json" },
@@ -8488,6 +8508,7 @@ do
 		if event == "Test" then state.uncertain = nil end
 		if state.uncertain then return false end
 		if event ~= "Update" and event ~= "Test" then
+			state.eventAt = os.time()
 			state.event = event .. (detail and (" · " .. tostring(detail)) or "")
 		end
 		local coins = math.floor(tonumber(farm.totalCollected) or 0)
@@ -8497,25 +8518,42 @@ do
 		local average = farm.HourlyAverage(duration)
 		local phase = farm.enabled and tostring(farm.phase or "Running") or "Stopped"
 		local last = state.event or "Test"
-		local stats = table.concat({phase, last, tostring(coins), tostring(xp), tostring(hops), tostring(average)}, "|")
+		local perMinute = string.format("%.2f", duration > 0 and coins * 60 / duration or 0)
+		local xpRate = string.format("%.2f", duration > 0 and xp * 60 / duration or 0)
+		local stats = table.concat({phase, last, tostring(coins), tostring(xp), tostring(hops), tostring(average), perMinute, xpRate}, "|")
 		local mode, position, speed = tostring(farm.mode), tostring(farm.position), tostring(farm.speed)
-		local info = table.concat({localPlayer.Name, localPlayer.DisplayName, mode, position, speed}, "|")
-		if not state.busy and state.id and state.stats == stats and state.info == info and event ~= "Test" then return true end
+		local info = table.concat({localPlayer.Name, mode, position, speed}, "|")
+		if (state.avatar or os.clock() < (state.avatarRetry or 0)) and not state.busy and state.id and state.stats == stats and state.info == info and event ~= "Test" then return true end
 
-		local content = string.format(
-			"**MM2 · %s**\n**%d** coins  ·  **%d** XP  ·  **%d** server hops\n%s  ·  %.2f coins/min  ·  **%d coins/hour**  ·  %.2f XP/min\nLast event: %s  ·  <t:%d:R>",
-			phase, coins, xp, hops, fn14(duration), duration > 0 and coins * 60 / duration or 0, average,
-			duration > 0 and xp * 60 / duration or 0, last, os.time()
-		):gsub("@", "＠")
+		local labels = {
+			Started = "Сессия началась", Stopped = "Остановлено", Running = "Активно",
+			Farming = "Сбор монет", ["Waiting for round"] = "Ожидание раунда",
+			["Bag Full"] = "Сумка заполнена", ["Coin bag full"] = "Сумка заполнена",
+			["Server Hop"] = "Смена сервера", Test = "Проверка",
+		}
+		local function field(name, value)
+			return { name = name, value = "```\n" .. tostring(value) .. "\n```", inline = true }
+		end
+		local uid = tostring(localPlayer.UserId)
+		local card = {
+			title = "@" .. localPlayer.Name .. " (" .. uid .. ")",
+			url = "https://www.roblox.com/users/" .. uid .. "/profile",
+			color = farm.enabled and 0x22C55E or 0x94A3B8,
+			fields = {
+				field("Всего монет", coins),
+				field("Монет/мин", perMinute),
+				field("Монет/час", average),
+				field("Опыт", xp),
+				field("XP/мин", xpRate),
+				field("Смен сервера", hops),
+				{ name = "Статус", value = (labels[phase] or phase) .. "  ·  " .. mode .. " / " .. position .. "  ·  Скорость " .. speed, inline = false },
+				{ name = "Последнее событие", value = (labels[last] or last) .. "  ·  <t:" .. tostring(state.eventAt or os.time()) .. ":R>", inline = false },
+			},
+			footer = { text = "Активная сессия  •  " .. fn14(duration) },
+		}
 		state.pending = {
-			force = event == "Test", request = send, url = url, base = base, thread = thread, stats = stats, info = info, content = content,
-			embeds = {{
-				title = localPlayer.DisplayName .. " (@" .. localPlayer.Name .. ")",
-				color = 3447003,
-				description = mode .. " · " .. position .. " · Speed " .. speed,
-				footer = { text = "User ID " .. tostring(localPlayer.UserId) },
-				thumbnail = { url = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. tostring(localPlayer.UserId) .. "&width=420&height=420&format=png" },
-			}},
+			force = event == "Test", request = send, url = url, base = base, thread = thread,
+			stats = stats, info = info, embeds = { card },
 		}
 		if state.busy then return true end
 		state.busy = true
