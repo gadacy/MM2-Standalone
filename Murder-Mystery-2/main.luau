@@ -2008,7 +2008,7 @@ Hub.CoinFarm = {
 	disable3DRendering = false,
 	blackScreenGui = nil,
 	blackScreenStartedAt = 0,
-	sessionStartedAt = 0,
+	sessionStartedAt = nil,
 	resumedSessionElapsed = 0,
 	antiAfkLastAt = 0,
 	blackScreenUpdateGeneration = 0,
@@ -2466,7 +2466,23 @@ task.spawn(function()
 	end
 end)
 
+Hub.CoinFarm.SessionSeconds = function()
+	local farm = Hub.CoinFarm
+	local elapsed = math.max(0, tonumber(farm.resumedSessionElapsed) or 0)
+	if farm.sessionStartedAt then
+		elapsed = elapsed + math.max(0, os.clock() - farm.sessionStartedAt)
+	end
+	return elapsed
+end
+
+Hub.CoinFarm.HourlyAverage = function(seconds)
+	local coins = math.max(0, tonumber(Hub.CoinFarm.totalCollected) or 0)
+	return seconds >= 1 and math.floor(coins * 3600 / seconds + 0.5) or 0
+end
+
 Hub.CoinFarm.RefreshStats = function()
+	local average = Hub.CoinFarm.HourlyAverage(Hub.CoinFarm.SessionSeconds())
+	Hub.CoinFarm.lastHourlyAverage = average
 	local statsControl = Hub.CoinFarm.statsControl
 	local cache = Hub.RoleState.cache
 	local flag7 = type(cache) == "table" and (cache[localPlayer.Name] or cache[tostring(localPlayer.UserId)] or cache[localPlayer.UserId]) or nil
@@ -2484,7 +2500,7 @@ Hub.CoinFarm.RefreshStats = function()
 
 	local restored = Hub.CoinFarm.restoredXP
 	local xpNote = restored and (" (restored: " .. tostring(restored) .. ")") or ""
-	local lastStatsText = "Status: " .. tostring(Hub.CoinFarm.phase) .. " | HUD: " .. tostring(Hub.CoinFarm.bagStatStatus or "waiting") .. "\nTotal Collected Coins: " .. tostring(Hub.CoinFarm.totalCollected) .. "\nTotal Earned XP: " .. tostring(Hub.CoinFarm.totalEarnedXP) .. xpNote .. "\nRole: " .. role
+	local lastStatsText = "Status: " .. tostring(Hub.CoinFarm.phase) .. " | HUD: " .. tostring(Hub.CoinFarm.bagStatStatus or "waiting") .. "\nTotal Collected Coins: " .. tostring(Hub.CoinFarm.totalCollected) .. "\nAvg Coins / Hour: " .. tostring(average) .. "\nTotal Earned XP: " .. tostring(Hub.CoinFarm.totalEarnedXP) .. xpNote .. "\nRole: " .. role
 
 	if Hub.CoinFarm.lastStatsText ~= lastStatsText then
 		if statsControl and type(statsControl.SetDesc) == "function" then
@@ -4290,7 +4306,7 @@ Hub.CoinFarm.SyncTotalCollected = function()
 			changed = true
 		end
 	end
-	if changed or farm.lastStatsText == nil then
+	if changed or farm.lastStatsText == nil or farm.lastHourlyAverage ~= farm.HourlyAverage(farm.SessionSeconds()) then
 		farm.RefreshStats()
 	end
 end
@@ -7225,8 +7241,7 @@ Hub.CoinFarm.RefreshBlackScreen = function(text)
 	local n3 = tonumber(Hub.CoinFarm.bagMaximum) or 0
 	local n4 = math.max(0, math.floor(n2))
 	local n5 = math.max(0, math.floor(n3))
-	local n6 = tonumber(Hub.CoinFarm.sessionStartedAt) or 0
-	local n7 = n6 > 0 and math.max(0, os.clock() - n6) or 0
+	local n7 = Hub.CoinFarm.SessionSeconds()
 	local n8 = math.floor(n7 / 60)
 	local n9 = math.floor(n7 % 60)
 	local v8, v9 = Hub.AutoPrestige.GetData()
@@ -7757,9 +7772,8 @@ Hub.CoinFarm.SetEnabled = function(arg)
 	Hub.CoinFarm.enabled = arg and true or false
 
 	if Hub.CoinFarm.enabled and not enabled then
-		Hub.CoinFarm.sessionStartedAt = os.clock() - math.max(0, tonumber(Hub.CoinFarm.resumedSessionElapsed) or 0)
+		Hub.CoinFarm.sessionStartedAt = os.clock()
 		Hub.CoinFarm.serverHopTimerStartedAt = Hub.CoinFarm.serverHopTimerEnabled and os.clock() or 0
-		Hub.CoinFarm.resumedSessionElapsed = 0
 		Hub.CoinFarm.resetRequestedForBag = false
 		Hub.CoinFarm.bagCurrentValue = nil
 		Hub.CoinFarm.lastBagCount = nil
@@ -7799,7 +7813,8 @@ Hub.CoinFarm.SetEnabled = function(arg)
 
 		local coinFarm = Hub.CoinFarm
 		coinFarm.webhookGeneration = coinFarm.webhookGeneration + 1
-		Hub.CoinFarm.sessionStartedAt = 0
+		Hub.CoinFarm.resumedSessionElapsed = Hub.CoinFarm.SessionSeconds()
+		Hub.CoinFarm.sessionStartedAt = nil
 		Hub.CoinFarm.serverHopTimerStartedAt = 0
 		Hub.CoinFarm.lastObservedXP = nil
 	end
@@ -7899,7 +7914,7 @@ end
 
 Hub.CoinFarm.Destroy = function()
 	Hub.CoinFarm.enabled = false
-	Hub.CoinFarm.sessionStartedAt = 0
+	Hub.CoinFarm.sessionStartedAt = nil
 	Hub.CoinFarm.serverHopTimerStartedAt = 0
 	Hub.CoinFarm.serverHopRunning = false
 	Hub.CoinFarm.CancelXPFarmWait()
@@ -8478,18 +8493,18 @@ do
 		local coins = math.floor(tonumber(farm.totalCollected) or 0)
 		local xp = math.floor(tonumber(farm.totalEarnedXP) or 0)
 		local hops = tonumber(farm.serverHopCount) or 0
-		local start = tonumber(farm.sessionStartedAt) or 0
-		local duration = start > 0 and math.max(0, os.clock() - start) or 0
+		local duration = farm.SessionSeconds()
+		local average = farm.HourlyAverage(duration)
 		local phase = farm.enabled and tostring(farm.phase or "Running") or "Stopped"
 		local last = state.event or "Test"
-		local stats = table.concat({phase, last, tostring(coins), tostring(xp), tostring(hops)}, "|")
+		local stats = table.concat({phase, last, tostring(coins), tostring(xp), tostring(hops), tostring(average)}, "|")
 		local mode, position, speed = tostring(farm.mode), tostring(farm.position), tostring(farm.speed)
 		local info = table.concat({localPlayer.Name, localPlayer.DisplayName, mode, position, speed}, "|")
 		if not state.busy and state.id and state.stats == stats and state.info == info and event ~= "Test" then return true end
 
 		local content = string.format(
-			"**MM2 · %s**\n**%d** coins  ·  **%d** XP  ·  **%d** server hops\n%s  ·  %.2f coins/min  ·  %.2f XP/min\nLast event: %s  ·  <t:%d:R>",
-			phase, coins, xp, hops, fn14(duration), duration > 0 and coins * 60 / duration or 0,
+			"**MM2 · %s**\n**%d** coins  ·  **%d** XP  ·  **%d** server hops\n%s  ·  %.2f coins/min  ·  **%d coins/hour**  ·  %.2f XP/min\nLast event: %s  ·  <t:%d:R>",
+			phase, coins, xp, hops, fn14(duration), duration > 0 and coins * 60 / duration or 0, average,
 			duration > 0 and xp * 60 / duration or 0, last, os.time()
 		):gsub("@", "＠")
 		state.pending = {
@@ -11435,14 +11450,7 @@ Hub.SuppressCoinFarmKickRecovery = false
 
 do
 	local function fn35()
-		local flag7 = Hub.CoinFarm.sessionStartedAt > 0
-
-		if flag7 then
-			local sessionStartedAt = Hub.CoinFarm.sessionStartedAt
-			flag7 = math.max(0, os.clock() - sessionStartedAt)
-		end
-
-		flag7 = flag7 or 0
+		local flag7 = Hub.CoinFarm.SessionSeconds()
 		local eventBox = Hub.EventBox
 
 		local ok, result = pcall(HttpService.JSONEncode, HttpService, {
@@ -17287,9 +17295,10 @@ Hub.AutoClaimReward.control = Tabs.Farm:Toggle({
 Tabs.Farm:Section({ Title = "Coin Farm", TextXAlignment = "Center", TextSize = 17, Opened = true })
 
 Hub.CoinFarm.statsControl = Tabs.Farm:Paragraph({
-	Title = "Coin Farm Statistics · v5",
+	Title = "Coin Farm Statistics · v6",
 	Desc = [[Status: Disabled
 Total Collected Coins: 0
+Avg Coins / Hour: 0
 Total Earned XP: 0
 Role: Unknown]],
 	Icon = "coins",
