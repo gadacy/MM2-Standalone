@@ -7781,11 +7781,11 @@ Hub.CoinFarm.SetEnabled = function(arg)
 
 		task.spawn(function()
 			while foxnameMM2Runtime.alive and not isTerminated and Hub.CoinFarm.enabled and Hub.CoinFarm.webhookGeneration == webhookGeneration do
-				task.wait(900)
+				task.wait(15)
 
 				if foxnameMM2Runtime.alive and not isTerminated and Hub.CoinFarm.enabled and Hub.CoinFarm.webhookGeneration == webhookGeneration then
 					if type(Hub.CoinFarm.SendWebhook) == "function" then
-						Hub.CoinFarm.SendWebhook("15 Minute Update")
+						Hub.CoinFarm.SendWebhook("Update")
 					end
 				end
 			end
@@ -8382,107 +8382,140 @@ do
 		return string.format("%02d:%02d:%02d", math.floor(n2 / 3600), math.floor(n2 / 60) % 60, n2 % 60)
 	end
 
-	Hub.CoinFarm.SendWebhook = function(arg, arg2)
-		local str = tostring(Hub.CoinFarm.webhookUrl or "")
-		local v8 = fn12()
-		if str == "" or type(v8) ~= "function" then
-			return false
+	-- Keep one Discord message per account, webhook and optional thread.
+	local reports = {}
+	local function reportTarget(url)
+		local host, id, token, query = url:match("^https://([^/]+)/api/webhooks/(%d+)/([%w_%.%-]+)(.*)$")
+		if host ~= "discord.com" and host ~= "discordapp.com" and host ~= "ptb.discord.com" and host ~= "canary.discord.com" then
+			return
 		end
-		local flag7 = Hub.CoinFarm.sessionStartedAt > 0
+		if query ~= "" and query ~= "/" and not query:match("^/?%?") then return end
+		local thread = query:match("[?&]thread_id=(%d+)")
+		local key = id .. "_" .. (thread or "0") .. "_" .. tostring(localPlayer.UserId)
+		local base = "https://" .. host .. "/api/webhooks/" .. id .. "/" .. token
+		return key, base, thread
+	end
 
-		if flag7 then
-			local sessionStartedAt = Hub.CoinFarm.sessionStartedAt
-			flag7 = math.max(0, os.clock() - sessionStartedAt)
+	local function messageState(key)
+		if reports[key] then return reports[key] end
+		local state = { path = "Foxname_MM2/report_" .. key .. ".txt" }
+		if type(readfile) == "function" then
+			local ok, value = pcall(readfile, state.path)
+			if ok and type(value) == "string" then state.id = value:match("^(%d+)$") end
 		end
+		reports[key] = state
+		return state
+	end
 
-		local n2 = flag7 or 0
-		local n3 = n2 / 60
-		local n4 = math.max(0, math.floor(tonumber(Hub.CoinFarm.totalCollected) or 0))
-		local n5 = math.max(0, math.floor(tonumber(Hub.CoinFarm.totalEarnedXP) or 0))
-		local str2 = string.format("https://www.roblox.com/headshot-thumbnail/image?userId=%d&width=420&height=420&format=png", tonumber(localPlayer.UserId) or 0)
-
-		local tbl7 = {
-			Started = 5763719,
-			Stopped = 15158332,
-			["15 Minute Update"] = 3447003,
-			["Bag Full"] = 16753920,
-			["Server Hop"] = 10181046,
-		}
-
-		local tbl8 = {}
-		local tbl9 = { name = "Username", value = "`" .. tostring(localPlayer.Name) .. "`", inline = true }
-		local tbl10 = { name = "Display Name", value = "`" .. tostring(localPlayer.DisplayName) .. "`", inline = true }
-		local tbl11 = { name = "UserId", value = "`" .. tostring(localPlayer.UserId) .. "`", inline = true }
-		local tbl12 = { name = "Report Type", value = "`" .. tostring(arg) .. "`", inline = true }
-		local tbl13 = { name = "Farm Duration", value = "`" .. fn14(n2) .. "`", inline = true }
-
-		local tbl14 = {
-			name = "Server Hops",
-			value = "`" .. tostring(Hub.CoinFarm.serverHopCount or 0) .. "`",
-			inline = true,
-		}
-
-		local tbl15 = { name = "Collected Coins", value = "`" .. tostring(n4) .. "`", inline = true }
-		local tbl16 = { name = "Earned XP", value = "`" .. tostring(n5) .. "`", inline = true }
-
-		local tbl17 = {
-			name = "Coins / Minute",
-			value = "`" .. string.format("%.2f", n3 > 0 and n4 / n3 or 0) .. "`",
-			inline = true,
-		}
-
-		local tbl18 = {
-			name = "XP / Minute",
-			value = "`" .. string.format("%.2f", n3 > 0 and n5 / n3 or 0) .. "`",
-			inline = true,
-		}
-
-		local tbl19 = { name = "Mode", value = "`" .. tostring(Hub.CoinFarm.mode) .. "`", inline = true }
-		local tbl20 = { name = "Position", value = "`" .. tostring(Hub.CoinFarm.position) .. "`", inline = true }
-		tbl8[1] = tbl9
-		tbl8[2] = tbl10
-		tbl8[3] = tbl11
-		tbl8[4] = tbl12
-		tbl8[5] = tbl13
-		tbl8[6] = tbl14
-		tbl8[7] = tbl15
-		tbl8[8] = tbl16
-		tbl8[9] = tbl17
-		tbl8[10] = tbl18
-		tbl8[11] = tbl19
-		tbl8[12] = tbl20
-		tbl8[13] = { name = "Speed", value = "`30`", inline = true }
-
-		if arg == "Server Hop" then
-			table.insert(tbl8, { name = "Server Hop Reason", value = "`" .. tostring(arg2 or "Unknown") .. "`", inline = true })
+	local function remember(state, id)
+		state.id = id
+		if type(writefile) == "function" then
+			pcall(function()
+				if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("Foxname_MM2") then
+					makefolder("Foxname_MM2")
+				end
+				writefile(state.path, id)
+			end)
 		end
+	end
 
-		table.insert(tbl8, {
-			name = "Date / Time",
-			value = "`" .. tostring(os.date("%Y-%m-%d %H:%M:%S %Z")) .. "`",
-			inline = false,
-		})
-
-		local tbl21 = {}
-
-		tbl21.embeds = {
-			{
-				title = "Coin Farm - " .. tostring(arg),
-				color = tbl7[arg] or 9807270,
-				thumbnail = { url = str2 },
-				fields = tbl8,
-			},
-		}
-
-		task.spawn(function()
-			pcall(v8, {
-				Url = str,
-				Method = "POST",
+	local function deliver(state, job)
+		for attempt = 1, 4 do
+			if Hub.CoinFarm.webhookUrl ~= job.url or isTerminated then return end
+			local edit = state.id ~= nil
+			local target = job.base .. (edit and ("/messages/" .. state.id) or "?wait=true")
+			if job.thread then target = target .. (edit and "?" or "&") .. "thread_id=" .. job.thread end
+			local data = {}
+			if not edit or job.force or state.stats ~= job.stats then data.content = job.content end
+			if not edit or state.info ~= job.info then data.embeds = job.embeds end
+			if not next(data) then return end
+			local ok, response = pcall(job.request, {
+				Url = target, Method = edit and "PATCH" or "POST",
 				Headers = { ["Content-Type"] = "application/json" },
-				Body = HttpService:JSONEncode(tbl21),
+				Body = HttpService:JSONEncode(data),
 			})
-		end)
+			if not ok or type(response) ~= "table" then
+				if not edit then state.uncertain = true end
+				return false
+			end
+			local status = tonumber(response.StatusCode or response.Status) or 0
+			local parsed, body = pcall(HttpService.JSONDecode, HttpService, response.Body or "")
+			if not parsed or type(body) ~= "table" then body = {} end
+			if status >= 200 and status < 300 then
+				if not edit then
+					if type(body.id) ~= "string" or not body.id:match("^%d+$") then
+						state.uncertain = true
+						return false
+					end
+					remember(state, body.id)
+				end
+				state.stats, state.info = job.stats, job.info
+				return true
+			elseif edit and status == 404 and tonumber(body.code) == 10008 then
+				state.id, state.stats, state.info = nil, nil, nil
+			elseif status == 429 then
+				task.wait(math.max(1, tonumber(body.retry_after) or 5) + 0.25)
+			else
+				if not edit and (status == 0 or status >= 500) then state.uncertain = true end
+				return false
+			end
+		end
+		return false
+	end
 
+	Hub.CoinFarm.SendWebhook = function(event, detail)
+		local farm = Hub.CoinFarm
+		local url = tostring(farm.webhookUrl or "")
+		local key, base, thread = reportTarget(url)
+		local send = fn12()
+		if not key or type(send) ~= "function" then return false end
+		local state = messageState(key)
+		if event == "Test" then state.uncertain = nil end
+		if state.uncertain then return false end
+		if event ~= "Update" and event ~= "Test" then
+			state.event = event .. (detail and (" · " .. tostring(detail)) or "")
+		end
+		local coins = math.floor(tonumber(farm.totalCollected) or 0)
+		local xp = math.floor(tonumber(farm.totalEarnedXP) or 0)
+		local hops = tonumber(farm.serverHopCount) or 0
+		local start = tonumber(farm.sessionStartedAt) or 0
+		local duration = start > 0 and math.max(0, os.clock() - start) or 0
+		local phase = farm.enabled and tostring(farm.phase or "Running") or "Stopped"
+		local last = state.event or "Test"
+		local stats = table.concat({phase, last, tostring(coins), tostring(xp), tostring(hops)}, "|")
+		local mode, position, speed = tostring(farm.mode), tostring(farm.position), tostring(farm.speed)
+		local info = table.concat({localPlayer.Name, localPlayer.DisplayName, mode, position, speed}, "|")
+		if not state.busy and state.id and state.stats == stats and state.info == info and event ~= "Test" then return true end
+
+		local content = string.format(
+			"**MM2 · %s**\n**%d** coins  ·  **%d** XP  ·  **%d** server hops\n%s  ·  %.2f coins/min  ·  %.2f XP/min\nLast event: %s  ·  <t:%d:R>",
+			phase, coins, xp, hops, fn14(duration), duration > 0 and coins * 60 / duration or 0,
+			duration > 0 and xp * 60 / duration or 0, last, os.time()
+		):gsub("@", "＠")
+		state.pending = {
+			force = event == "Test", request = send, url = url, base = base, thread = thread, stats = stats, info = info, content = content,
+			embeds = {{
+				title = localPlayer.DisplayName .. " (@" .. localPlayer.Name .. ")",
+				color = 3447003,
+				description = mode .. " · " .. position .. " · Speed " .. speed,
+				footer = { text = "User ID " .. tostring(localPlayer.UserId) },
+				thumbnail = { url = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. tostring(localPlayer.UserId) .. "&width=420&height=420&format=png" },
+			}},
+		}
+		if state.busy then return true end
+		state.busy = true
+		task.spawn(function()
+			while state.pending and not state.uncertain do
+				local job = state.pending
+				state.pending = nil
+				local ok, sent = pcall(deliver, state, job)
+				if not ok or sent == false then
+					warn("MM2: Discord update failed. Check the webhook and PATCH support.")
+				end
+				if state.pending then task.wait(1) end
+			end
+			state.busy = false
+		end)
 		return true
 	end
 
@@ -17299,7 +17332,7 @@ Hub.CoinFarm.lobbyFarmControl = {
 
 Hub.CoinFarm.webhookInput = Tabs.Farm:Input({
 	Title = "Coin Farm Webhook",
-	Desc = "Press Enter to save. Leave empty and press Enter to clear.",
+	Desc = "One live Discord message. Checks changes every 15s. Enter to save or clear.",
 	Type = "Input",
 	Value = Hub.CoinFarm.webhookUrl,
 	Placeholder = "https://discord.com/api/webhooks/...",
@@ -17347,7 +17380,7 @@ Tabs.Farm:Button({
 
 		WindUI:Notify({
 			Title = "Coin Farm Webhook",
-			Content = Test and "Test webhook request sent." or "Test webhook could not be sent.",
+			Content = Test and "Dashboard update queued." or "Test webhook could not be sent.",
 			Icon = Test and "check" or "x",
 			Duration = 3,
 		})
