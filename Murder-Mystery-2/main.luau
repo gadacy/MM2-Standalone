@@ -2500,7 +2500,14 @@ Hub.CoinFarm.RefreshStats = function()
 
 	local restored = Hub.CoinFarm.restoredXP
 	local xpNote = restored and (" (restored: " .. tostring(restored) .. ")") or ""
-	local lastStatsText = "Status: " .. tostring(Hub.CoinFarm.phase) .. " | HUD: " .. tostring(Hub.CoinFarm.bagStatStatus or "waiting") .. "\nTotal Collected Coins: " .. tostring(Hub.CoinFarm.totalCollected) .. "\nAvg Coins / Hour: " .. tostring(average) .. "\nTotal Earned XP: " .. tostring(Hub.CoinFarm.totalEarnedXP) .. xpNote .. "\nRole: " .. role
+	local hud = tostring(Hub.CoinFarm.bagStatStatus or "waiting")
+	local status = tostring(Hub.CoinFarm.phase)
+	-- Display only: preserve the actual phase and all gameplay flags.
+	if Hub.CoinFarm.enabled and hud:find("Full!", 1, true) then
+		status = "Рюкзак заполнен"
+		hud = hud:gsub(" Full!", "")
+	end
+	local lastStatsText = "Status: " .. status .. " | HUD: " .. hud .. "\nTotal Collected Coins: " .. tostring(Hub.CoinFarm.totalCollected) .. "\nAvg Coins / Hour: " .. tostring(average) .. "\nTotal Earned XP: " .. tostring(Hub.CoinFarm.totalEarnedXP) .. xpNote .. "\nRole: " .. role
 
 	if Hub.CoinFarm.lastStatsText ~= lastStatsText then
 		if statsControl and type(statsControl.SetDesc) == "function" then
@@ -4242,6 +4249,7 @@ Hub.CoinFarm.ReadBagStat = function()
 		return nil, "no HUD"
 	end
 	local best, rank, ambiguous = nil, 0, false
+	local limit, fullText
 	local camera = workspace.CurrentCamera
 	local screen = camera and camera.ViewportSize
 	local other
@@ -4261,7 +4269,9 @@ Hub.CoinFarm.ReadBagStat = function()
 			end
 			if node == gui and visible then
 				local text = item.Text:gsub("<[^>]*>", ""):gsub(",", "")
-				local digits = text:match("^%s*(%d+)%s*/%s*%d+%s*$") or text:match("^%s*(%d+)%s*$")
+				if text:lower():match("^%s*full!%s*$") then fullText = true end
+				local digits, maximum = text:match("^%s*(%d+)%s*/%s*(%d+)%s*$")
+				digits = digits or text:match("^%s*(%d+)%s*$")
 				local name = item.Name:lower()
 				if digits and not name:find("max") and not name:find("capacity") then
 					local score = (name == "coins" and 3) or (text:find("/") and 2) or 1
@@ -4272,6 +4282,7 @@ Hub.CoinFarm.ReadBagStat = function()
 					local value = tonumber(digits)
 					if score > rank then
 						best, rank, ambiguous = value, score, false
+						limit = tonumber(maximum)
 					elseif score == rank and value ~= best then
 						other = value
 						ambiguous = true
@@ -4282,6 +4293,13 @@ Hub.CoinFarm.ReadBagStat = function()
 	end
 	if ambiguous then
 		return nil, "ambiguous " .. tostring(best) .. "/" .. tostring(other)
+	end
+	if best and best > 0 then
+		local capacity = limit or tonumber(Hub.CoinFarm.bagMaximum)
+		if capacity and capacity <= 0 then capacity = nil end
+		if fullText or best == (capacity or 50) then
+			return best, tostring(best) .. " Full!"
+		end
 	end
 	return best, best and tostring(best) or "no value"
 end
@@ -17333,7 +17351,7 @@ Hub.AutoClaimReward.control = Tabs.Farm:Toggle({
 Tabs.Farm:Section({ Title = "Coin Farm", TextXAlignment = "Center", TextSize = 17, Opened = true })
 
 Hub.CoinFarm.statsControl = Tabs.Farm:Paragraph({
-	Title = "Coin Farm Statistics · v6",
+	Title = "Coin Farm Statistics · v7",
 	Desc = [[Status: Disabled
 Total Collected Coins: 0
 Avg Coins / Hour: 0
